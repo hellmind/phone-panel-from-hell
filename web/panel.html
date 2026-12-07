@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>HellPanel</title>
+<!-- hellpanel client. Target: Android 5 System WebView 95, 640x360 CSS px landscape: size everything in vh, write ES5.
+     One page with every view (switching views never reloads). Data arrives over SSE (/api/events).
+     Placeholders filled by the agent (web.rs build_panel): FONT comment, "__CONF__", "__POWER_ON_URL__", __VERSION__. -->
+<style>
+/*FONT*/
+:root{--bg:#0000aa;--cy:#55ffff;--cyd:#00aaaa;--wh:#ffffff;--ye:#ffff55;--gr:#55ff55;--re:#ff5555;--bk:#000000;--gy:#aaaaaa;--ma:#ff55ff;--ln:1px solid #55ffff}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--cy);overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:"PanelMono",monospace}
+b{font-weight:700;color:var(--wh)}
+.pag{position:absolute;left:0;top:0;width:100%;height:100%;display:none;box-sizing:border-box;overflow:hidden}
+.bar{background:var(--cyd);color:var(--bk);display:flex;justify-content:space-between;padding:0 .4em;flex:none}
+.bar b{color:var(--bk)}
+.k{color:var(--ye)}
+.ok{color:var(--gr)}.wa{color:var(--ye)}.er{color:var(--re)}
+.dim{color:var(--cyd)}
+
+/* --- status --- */
+#v-status{font-size:calc(100vh / 19);line-height:1.18;grid-template-columns:1fr 13.2em;grid-template-rows:auto 1fr auto;grid-template-areas:"bar bar" "pc side" "nt nt"}
+#v-status.on{display:grid}
+#v-status .bar{grid-area:bar}
+#v-status .pc{grid-area:pc;display:flex;flex-direction:column;padding:.2em .3em .15em 0;min-width:0}
+#v-status .side{grid-area:side;border-left:var(--ln);padding:.2em 0 .1em .45em;min-width:0;display:flex;flex-direction:column}
+#v-status .nt{grid-area:nt;border-top:var(--ln);padding:.1em 0 0}
+#v-status .sep{border-top:var(--ln);margin:.25em 0 .2em}
+#v-status .l{display:flex;white-space:nowrap;overflow:hidden}
+#v-status .v{flex:1;overflow:hidden;text-overflow:ellipsis}
+#v-status .m{display:flex;align-items:stretch;flex:1 1 0;min-height:0;padding:.12em 0}
+#v-status .m+.m{border-top:1px solid rgba(85,255,255,.25)}
+#v-status .m .lbl{width:4.3em;flex:none;display:flex;flex-direction:column;justify-content:center;white-space:nowrap;overflow:hidden}
+#v-status .gr{flex:1;min-width:0;position:relative}
+#v-status .gr canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+/* the bar being filled: a div moved with transform (compositor only, the canvas is not repainted) */
+#v-status .vivo{position:absolute;top:0;bottom:0;right:0;width:2%;overflow:hidden}
+#v-status .vivo i{position:absolute;left:0;right:0;top:0;height:100%;display:block;box-sizing:border-box;border-top:2px solid #fff;background:#55ff55;will-change:transform;-webkit-transform:translateY(100%);transform:translateY(100%)}
+#v-status .vdn,#v-status .vup{position:absolute;left:0;right:0;overflow:hidden}
+#v-status .vdn{top:0;height:62%}#v-status .vup{top:62%;bottom:0}
+#v-status .vdn i{border:none;background:#55ffff}
+#v-status .vup i{border:none;background:#ff55ff;-webkit-transform:translateY(-100%);transform:translateY(-100%)}
+#v-status .big{width:2.55em;flex:none;display:flex;align-items:center;justify-content:flex-end;font-size:1.9em;font-weight:700;line-height:1}
+#v-status .big small{font-size:.5em}
+#v-status .bignet{width:4.85em;flex:none;display:flex;flex-direction:column;justify-content:center;align-items:flex-end;font-weight:700;line-height:1.15}
+#v-status .sm{color:var(--gy)}
+#v-status .n{display:flex;white-space:nowrap;overflow:hidden}
+#v-status .n .h{color:var(--gy);width:3.3em;flex:none}
+#v-status .n .a{color:var(--ye);flex:none;margin-right:.5em;max-width:9em;overflow:hidden;text-overflow:ellipsis}
+#v-status .n .x{overflow:hidden;text-overflow:ellipsis;color:var(--cy)}
+#v-status .n.new .x,#v-status .n.new .a{color:var(--wh)}
+#v-status .n.new{background:#0000ff}
+
+/* --- buttons --- */
+#v-buttons{font-size:calc(100vh / 17);padding:.35em .35em .6em;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr);grid-gap:.35em}
+#v-buttons.on{display:grid}
+.b{display:flex;align-items:stretch;border:none;padding:0;font:inherit;cursor:pointer;background:var(--cyd);color:var(--bk);box-shadow:.3em .3em 0 var(--bk);outline:none}
+.b .n{background:var(--bk);color:var(--wh);display:flex;align-items:center;justify-content:center;width:1.3em;flex:none;font-weight:700}
+.b .t{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.1;padding:0 .2em}
+.b.on{background:var(--ye);transform:translate(.15em,.15em);box-shadow:.15em .15em 0 var(--bk)}
+.b.err{background:var(--re)}
+
+/* --- processes --- */
+#v-procs{font-size:calc(100vh / 19);line-height:1.18;flex-direction:column}
+#v-procs.on{display:flex}
+#cores{flex:0 0 2.6em;display:flex;align-items:flex-end;padding:.2em 0;border-bottom:var(--ln)}
+.cr{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:0;margin:0 1px}
+.cr i{display:block;width:100%;background:var(--gr)}
+.cr span{font-size:.55em;color:var(--gy);line-height:1}
+#v-procs table{width:100%;border-collapse:collapse;table-layout:fixed}
+#v-procs th{color:var(--ye);font-weight:400;text-align:left;border-bottom:var(--ln)}
+#v-procs td,#v-procs th{padding:0 .3em 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#v-procs .r{text-align:right}
+#v-procs .u{display:block;height:.62em;background:var(--gr)}
+
+/* --- doorbell --- */
+#v-doorbell{font-size:calc(100vh / 19);line-height:1.2}
+#v-doorbell.on{display:block}
+#v-doorbell .bar{position:absolute;left:.3em;right:.3em;top:.2em}
+#v-doorbell .al{background:var(--re);color:var(--wh);padding:0 .4em;font-weight:700}
+.cam{position:absolute;border:.2em double var(--cy);box-sizing:border-box;background:var(--bk)}
+.cam>span{position:absolute;top:-.75em;left:50%;transform:translateX(-50%);background:var(--bg);color:var(--wh);padding:0 .3em;white-space:nowrap;font-weight:700;line-height:1.2;z-index:2}
+.cam video{width:100%;height:100%;display:block}
+.cam .msg{position:absolute;left:0;right:0;top:45%;text-align:center;color:var(--gy)}
+#cam0{left:.3em;top:2.1em;width:calc(58.33% - .45em);bottom:.3em}
+#cam0 video{object-fit:cover}
+#cam1{right:.3em;top:2.1em;width:calc(41.67% - .45em);height:calc(50% - 1.4em)}
+#cam1 video{object-fit:contain}
+#dinfo{position:absolute;right:.3em;bottom:.3em;width:calc(41.67% - .45em);top:calc(50% + 1.4em);border:.2em double var(--cy);box-sizing:border-box;padding:.55em .5em 0;display:flex;flex-direction:column;justify-content:space-around}
+#dinfo>.t{position:absolute;top:-.75em;left:50%;transform:translateX(-50%);background:var(--bg);color:var(--wh);padding:0 .3em;white-space:nowrap;line-height:1.2}
+#dinfo .bt{align-self:center;background:var(--cyd);color:var(--bk);padding:0 .6em;box-shadow:.25em .25em 0 var(--bk)}
+#dinfo .bt b{color:var(--bk)}
+
+/* --- away and off: centered box on black --- */
+.notice{background:var(--bk);font-size:calc(100vh / 14);flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.notice.on{display:flex}
+.notice .box{border:.12em double var(--cy);padding:.6em 1.2em;background:var(--bg)}
+.notice .t{color:var(--wh);font-weight:700}
+.notice .s{color:var(--ye);margin-top:.5em}
+.notice .h{color:var(--gy);font-size:.7em;margin-top:.8em}
+</style></head><body>
+
+<div id="v-status" class="pag">
+ <div class="bar"><span><b id="title"></b></span><span id="date"></span><span><b class="clock"></b></span></div>
+ <div class="pc">
+  <div class="m"><div class="lbl"><span class="k">CPU</span><span class="sm" id="cpu2"></span></div><div class="gr"><canvas id="c_cpu"></canvas><div class="vivo" id="c_cpu_w"><i id="c_cpu_v"></i></div></div><div class="big" id="cpu">-</div></div>
+  <div class="m"><div class="lbl"><span class="k">GPU</span><span class="sm" id="gpu2"></span></div><div class="gr"><canvas id="c_gpu"></canvas><div class="vivo" id="c_gpu_w"><i id="c_gpu_v"></i></div></div><div class="big" id="gpu">-</div></div>
+  <div class="m"><div class="lbl"><span class="k">RAM</span><span class="sm" id="ram2"></span></div><div class="gr"><canvas id="c_ram"></canvas><div class="vivo" id="c_ram_w"><i id="c_ram_v"></i></div></div><div class="big" id="ram">-</div></div>
+  <div class="m"><div class="lbl"><span class="k" id="netlbl">NET</span><span class="sm" id="ping"></span></div><div class="gr"><canvas id="c_net"></canvas><div class="vivo" id="c_net_w"><div class="vdn"><i id="c_net_d"></i></div><div class="vup"><i id="c_net_u"></i></div></div></div><div class="bignet" id="net2"></div></div>
+ </div>
+ <div class="side">
+  <div class="l"><span class="k" id="wxt"></span></div>
+  <div class="l"><span class="v" id="wx0"></span></div>
+  <div class="l"><span class="v" id="wx1"></span></div>
+  <div class="l"><span class="v" id="wx2"></span></div>
+  <div class="l"><span class="v" id="wx3"></span></div>
+  <div class="l"><span class="v" id="wx4"></span></div>
+  <div class="sep"></div>
+  <div class="l"><span class="v" id="mk">♪</span></div>
+  <div class="l"><span class="v" id="m1"></span></div>
+  <div class="l"><span class="v" id="m2"></span></div>
+  <div class="sep"></div>
+  <div class="l"><span class="v" id="disk"></span></div>
+ </div>
+ <div class="nt"><div id="nl"></div></div>
+</div>
+
+<div id="v-buttons" class="pag"></div>
+
+<div id="v-procs" class="pag">
+ <div class="bar"><span><b id="ptitle"></b></span><span id="res"></span><span><b class="clock"></b></span></div>
+ <div id="cores"></div>
+ <table><colgroup><col style="width:34%"><col style="width:9%"><col style="width:30%"><col style="width:15%"><col style="width:8%"></colgroup>
+ <thead><tr><th id="pcol"></th><th class="r">CPU</th><th></th><th class="r">RAM</th><th class="r">#</th></tr></thead><tbody id="tb"></tbody></table>
+</div>
+
+<div id="v-doorbell" class="pag">
+ <div class="bar"><span><span class="al" id="dtitle"></span></span><span id="dbar"></span><span><b class="clock"></b></span></div>
+ <div class="cam" id="cam0"><span id="cam0l"></span><div class="msg"></div></div>
+ <div class="cam" id="cam1"><span id="cam1l"></span><div class="msg"></div></div>
+ <div id="dinfo"><span class="t" id="dnotice"></span>
+  <div><span class="k" id="drang"></span> <b id="dhour">--:--</b></div>
+  <div><span class="k" id="dback"></span> <b id="dleft">--</b></div>
+  <div class="bt"><b id="dtap"></b></div></div>
+</div>
+
+<div id="v-away" class="pag notice"><div class="box">
+ <div class="t" id="awT"></div>
+ <div class="s" id="awS"></div>
+ <div class="h clock"></div></div></div>
+
+<div id="v-off" class="pag notice"><div class="box">
+ <div class="t" id="offT"></div>
+ <div class="s" id="offS"></div>
+ <div class="h clock"></div></div></div>
+
+<script>
+var CONF="__CONF__",POWER_ON_URL="__POWER_ON_URL__",VERSION='__VERSION__';
+var I18N={
+ en:{days:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],months:['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],
+  net:'NET',nothing:'nothing playing',noNotifs:'no notifications',muted:'MUTED',noNet:'no network',today:'Today',feels:'FL',hum:'HUM',
+  weather:'WEATHER',procs:'PROCESSES',program:'Program',waiting:'waiting for data…',load:'load',back:'← Status',
+  doorbell:'▲ DOORBELL ▲',rangAt:'rang at',rang:'Rang',backIn:'Back in',tapBack:'Tap: back',notice:'NOTICE',
+  connecting:'connecting…',noVideo:'no video',reconnecting:'reconnecting…',
+  awayT:'{name} IS AT: {place}',awayElsewhere:'{name} IS ELSEWHERE',awayS:'Tap to bring it back',waking:'SWITCHING…',wakingS:'display, audio and input',noReach:'cannot reach {name}',
+  offT:'{name} IS OFF',offS:'Tap to power it on',powering:'POWERING ON {name}…',poweringS:'takes about a minute',noPower:'cannot reach the power switch',noUrl:'no power-on URL configured',
+  wmo:{0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Fog',51:'Drizzle',53:'Drizzle',55:'Drizzle',61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Freezing rain',71:'Snow',73:'Snow',75:'Snow',80:'Showers',81:'Showers',82:'Heavy showers',95:'Storm',96:'Storm, hail',99:'Storm, hail'}},
+ es:{days:['dom','lun','mar','mié','jue','vie','sáb'],months:['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'],
+  net:'RED',nothing:'nada sonando',noNotifs:'sin notificaciones',muted:'SILENCIADO',noNet:'sin red',today:'Hoy',feels:'ST',hum:'HUM',
+  weather:'CLIMA',procs:'PROCESOS',program:'Programa',waiting:'esperando datos de la PC…',load:'carga',back:'← Estado',
+  doorbell:'▲ TIMBRE ▲',rangAt:'tocaron a las',rang:'Tocaron',backIn:'Vuelve en',tapBack:'Tocar: volver',notice:'AVISO',
+  connecting:'conectando…',noVideo:'sin video',reconnecting:'reconectando…',
+  awayT:'{name} ESTÁ EN: {place}',awayElsewhere:'{name} ESTÁ EN OTRO LUGAR',awayS:'Tocá para traerla',waking:'CAMBIANDO…',wakingS:'pantalla, audio y entradas',noReach:'no llegué a {name}',
+  offT:'{name} ESTÁ APAGADA',offS:'Tocá para prenderla',powering:'PRENDIENDO {name}…',poweringS:'tarda un minuto',noPower:'No llegué a Home Assistant',noUrl:'falta la URL de encendido',
+  wmo:{0:'Despejado',1:'Casi despejado',2:'Parcial nublado',3:'Nublado',45:'Niebla',48:'Niebla',51:'Llovizna',53:'Llovizna',55:'Llovizna',61:'Lluvia débil',63:'Lluvia',65:'Lluvia fuerte',66:'Lluvia helada',67:'Lluvia helada',71:'Nieve',73:'Nieve',75:'Nieve',80:'Chaparrones',81:'Chaparrones',82:'Chaparrones fuertes',95:'Tormenta',96:'Tormenta c/granizo',99:'Tormenta c/granizo'}}
+};
+var L=I18N[CONF.lang]||I18N.en;
+var $=function(i){return document.getElementById(i)};
+function tr(s){return s.replace('{name}',CONF.name||'PC')}
+function esc(s){return String(s==null?'':s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function p2(n){return(n<10?'0':'')+n}
+function lvl(v,a,b){return v>=b?'er':v>=a?'wa':'ok'}
+function bps(b){if(b==null)return'-';var k=b/1024;return k<1000?Math.round(k)+'K':(k/1024).toFixed(1)+'M'}
+function gb(b){var g=b/1073741824;return g>=1?g.toFixed(1)+'G':Math.round(b/1048576)+'M'}
+var COL={ok:'#55ff55',wa:'#ffff55',er:'#ff5555'};
+/* static texts */
+$('title').textContent=CONF.name||'';$('netlbl').textContent=L.net;$('wxt').textContent='';$('ptitle').textContent=L.procs;$('pcol').textContent=L.program;
+$('dtitle').textContent=L.doorbell;$('dnotice').textContent=L.notice;$('drang').textContent=L.rang;$('dback').textContent=L.backIn;$('dtap').textContent=L.tapBack;
+(CONF.cameras||[]).slice(0,2).forEach(function(c,i){$('cam'+i+'l').textContent=c.label||c.src});
+$('nl').innerHTML='<div class="n dim">'+esc(L.noNotifs)+'</div>';
+
+/* bridge to the phone app (absent in a desktop browser: no-op) */
+var APP=window.HellPanel||null;
+function brightness(v){try{if(APP)APP.brightness(v)}catch(e){}}
+function vibrate(ms){try{if(APP)APP.vibrate(ms)}catch(e){}}
+
+/* ---------------- views ----------------
+   Visible view: doorbell > off (20 s without data) > away (PC in another place) > the chosen page.
+   Buttons returns to Status after 30 s and Processes after 5 min (since the last tap). */
+var base='status',view='',backAt=0,IDLE={buttons:30,procs:300};
+var alive=Date.now(),place=null,bell=null,curBright=null,skew=0; /* skew = phone clock - PC clock */
+function go(p){base=p;backAt=IDLE[p]?Date.now()+IDLE[p]*1000:0;refresh()}
+function refresh(){
+ var s=Date.now()-alive;
+ var v=bell?'doorbell':s>20000?'off':place&&place.panel===false?'away':base;
+ var b=v==='doorbell'?1:v==='away'?0:v==='off'&&s>60000?0:-1;
+ if(b!==curBright){curBright=b;brightness(b)}
+ if(v===view)return;
+ if(view){$('v-'+view).className=$('v-'+view).className.replace(/ on/,'');leave(view)}
+ view=v;$('v-'+v).className+=' on';enter(v);
+}
+function enter(v){
+ clocks();
+ if(v==='status')draw();
+ else if(v==='procs')procsOpen();
+ else if(v==='doorbell')bellEnter();
+ else if(v==='away'){waking=0;awayText()}
+ else if(v==='off')offText();
+}
+function leave(v){
+ if(v==='procs')procsClose();
+ else if(v==='doorbell')camsStop();
+}
+document.addEventListener('click',function(e){
+ if(backAt)backAt=Date.now()+IDLE[base]*1000;
+ var t=e.target;
+ if(view==='status'){while(t&&t!==document.body){if(t.className==='pc'){go('procs');return}t=t.parentNode}go('buttons')}
+ else if(view==='procs')go('status');
+ else if(view==='doorbell'){bell=null;go('status')}
+ else if(view==='away')wake();
+ else if(view==='off')powerOn();
+});
+function clocks(){var d=new Date(),h=p2(d.getHours())+':'+p2(d.getMinutes()),l=document.querySelectorAll('.clock');
+ for(var i=0;i<l.length;i++)if(l[i].textContent!==h)l[i].textContent=h;
+ var f=L.days[d.getDay()]+' '+d.getDate()+' '+L.months[d.getMonth()];if($('date').textContent!==f)$('date').textContent=f}
+setInterval(function(){
+ if(backAt&&Date.now()>backAt){backAt=0;base='status'}
+ refresh();clocks();
+ if(view==='doorbell')bellCountdown();
+ if(view==='off'&&powering&&Date.now()-powering>150000){powering=0;offText()}
+},1000);
+
+/* ---------------- connection ----------------
+   EventSource reconnects by itself; if it closes for good or goes silent (stuck Wi-Fi), it is recreated. */
+var es=null;
+function on(n,f){es.addEventListener(n,function(e){alive=Date.now();var d=null;try{d=JSON.parse(e.data)}catch(x){}f(d)})}
+function connect(){
+ if(es)es.close();
+ es=new EventSource('/api/events');
+ on('hello',function(d){if(d.v!==VERSION){es.close();if(APP&&APP.reload)APP.reload();else location.reload();return}
+  if(d.t)skew=Date.now()-d.t;setHistory(d.hist);if(view==='off')powering=0;refresh()});
+ on('fast',fast);on('slow',slow);on('disks',disks);on('media',media);on('audio',audio);on('weather',weather);on('notifs',notifs);
+ on('place',function(d){place=d;refresh();if(view==='away')awayText()});
+ on('doorbell',function(d){if(d&&d.ts!==(bell&&bell.ts)){bell=d;bell.at=d.ts+skew;refresh()}else if(!d){bell=null;refresh()}});
+}
+setInterval(function(){if(!es||es.readyState===2||Date.now()-alive>10000)connect()},5000);
+
+/* ---------------- status ----------------
+   History: one bar per STEP ms (average of the samples in it), N bars = 6 min. The agent sends the history on
+   connect, so a reload does not lose it. Cost note (LG G3 Stylus): every frame the WebView draws costs ~60 ms of CPU
+   regardless of what changed, so frames/s is what matters: the canvas is redrawn once per STEP and the bar being
+   filled is a div moved with transform in 2 % steps (no frame when nothing visible changed). */
+var STEP=3000,N=120,H={cpu:[],gpu:[],ram:[],dn:[],up:[]},acc={},nacc=0,t0=0;
+function setHistory(h){if(!h)return;STEP=h.step||STEP;N=h.n||N;for(var k in H)H[k]=(h[k]||[]).slice(-N);acc={};nacc=0;t0=Date.now();if(view==='status')draw()}
+function add(k,v){acc[k]=(acc[k]||0)+(v||0)}
+function closeBar(){if(!nacc)return;for(var k in H){H[k].push(acc[k]/nacc);if(H[k].length>N)H[k].shift()}acc={};nacc=0;if(view==='status')draw()}
+function canvas(id){var c=$(id),r=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+ if(c.width!=Math.round(w*r)||c.height!=Math.round(h*r)){c.width=Math.round(w*r);c.height=Math.round(h*r)}
+ var x=c.getContext('2d');x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,w,h);return{x:x,w:w,h:h}}
+function grid(g){g.x.fillStyle='rgba(85,255,255,.18)';for(var i=1;i<4;i++)g.x.fillRect(0,Math.round(g.h*i/4),g.w,1)}
+function bars(id,k,a1,b1,max){var g=canvas(id),a=H[k];if(!g.w)return;grid(g);var bw=g.w/N,x0=g.w-2*bw;
+ $(id+'_w').style.width=(2*bw)+'px';g.x.globalAlpha=.6;
+ for(var i=0;i<a.length;i++){var v=a[i],hh=Math.max(1,Math.min(1,v/max)*g.h),x=x0-(a.length-i)*bw;
+  g.x.fillStyle=COL[lvl(v,a1,b1)];g.x.fillRect(x,g.h-hh,Math.max(1,bw-1),hh)}g.x.globalAlpha=1}
+var netMax=1,last={},netTxt='',shown={},LIVE={};
+function net(){var D=H.dn,U=H.up,m=1,i;
+ for(i=0;i<D.length;i++)m=Math.max(m,D[i],U[i]*1.6);if(nacc)m=Math.max(m,acc.dn/nacc,acc.up/nacc*1.6);
+ netMax=m;var g=canvas('c_net');if(!g.w)return;var bw=g.w/N,mid=g.h*0.62,x0=g.w-bw;
+ $('c_net_w').style.width=Math.max(1,bw-1)+'px';
+ g.x.fillStyle='rgba(85,255,255,.35)';g.x.fillRect(0,Math.round(mid),g.w,1);
+ for(i=0;i<D.length;i++){var x=x0-(D.length-i)*bw,w=Math.max(1,bw-1);
+  var d=D[i]/m*mid,u=U[i]/m*mid;g.x.fillStyle='#55ffff';g.x.fillRect(x,mid-d,w,d);g.x.fillStyle='#ff55ff';g.x.fillRect(x,mid+1,w,Math.min(g.h-mid-1,u))}
+}
+/* moves a live bar div: f = filled fraction (0..1); down = grows downwards (network upload) */
+function move(id,f,col,down){var e=LIVE[id]||(LIVE[id]={i:$(id),t:'',c:''});f=Math.max(0,Math.min(1,f));
+ var t='translateY('+(down?'-':'')+(100-2*Math.round(f*50))+'%)';if(e.t!==t){e.t=t;e.i.style.webkitTransform=t;e.i.style.transform=t}
+ if(col&&e.c!==col){e.c=col;e.i.style.background=col}}
+function put(id,html){if(shown[id]!==html){shown[id]=html;$(id).innerHTML=html}}
+function live(){if(!nacc)return;
+ function b(k,a1,b1){var v=acc[k]/nacc;move('c_'+k+'_v',Math.max(.01,v/100),COL[lvl(v,a1,b1)])}
+ b('cpu',60,85);b('gpu',60,85);b('ram',70,90);
+ move('c_net_d',acc.dn/nacc/netMax);move('c_net_u',acc.up/nacc/netMax*.62/.38,null,true);
+ var txt='<span style="color:#55ffff">↓'+bps(last.dn)+'</span><span style="color:#ff55ff">↑'+bps(last.up)+'</span>';if(txt!==netTxt){netTxt=txt;$('net2').innerHTML=txt}}
+function draw(){bars('c_cpu','cpu',60,85,100);bars('c_gpu','gpu',60,85,100);bars('c_ram','ram',70,90,100);net();live()}
+window.addEventListener('resize',function(){if(view==='status')draw()});
+function fast(d){if(!d)return;var now=Date.now();if(!t0)t0=now;
+ add('cpu',d.c);add('gpu',d.g);add('ram',d.r);add('dn',d.d);add('up',d.u);nacc++;
+ last={dn:d.d,up:d.u};
+ if(now-t0>=STEP){t0=now;closeBar()}if(view==='status')live();
+ if(view!=='status')return;
+ put('cpu','<span class="'+lvl(d.c,60,85)+'">'+Math.round(d.c)+'<small>%</small></span>');
+ put('gpu','<span class="'+lvl(d.g,60,85)+'">'+Math.round(d.g)+'<small>%</small></span>');
+ put('ram','<span class="'+lvl(d.r,70,90)+'">'+Math.round(d.r)+'<small>%</small></span>')}
+function slow(s){if(!s)return;
+ put('cpu2',s.cpuT!=null?'<span class="'+lvl(s.cpuT,70,85)+'">'+Math.round(s.cpuT)+'°C</span>':'');
+ put('gpu2',(s.gpuT!=null?'<span class="'+lvl(s.gpuT,75,90)+'">'+Math.round(s.gpuT)+'°</span> ':'')+(s.gpuW!=null?Math.round(s.gpuW)+'W':''));
+ put('ram2',s.ramU!=null?s.ramU.toFixed(1)+'/'+Math.round(s.ramT)+'G':'');
+ put('ping',s.ping!=null?'<span class="'+lvl(s.ping,60,150)+'">'+s.ping+'ms</span>':'<span class="er">'+esc(L.noNet)+'</span>')}
+function disks(l){put('disk',(l||[]).map(function(d){return esc(d.n)+' <span class="'+lvl(d.p,80,92)+'">'+d.p+'%</span>'}).join('  '))}
+var mus=null,muted=false;
+function media(m){mus=m;paintMedia()}
+function audio(a){muted=!!(a&&a.muted);paintMedia()}
+function paintMedia(){var m=mus;
+ if(m&&m.title){put('mk',(m.playing?'<span class="ok">▶</span> ':'<span class="dim">❚❚</span> ')+'<span class="k">'+esc(m.app||'')+'</span>');
+  put('m1','<b>'+esc(m.title)+'</b>');put('m2',esc(m.artist||''))}
+ else{put('mk','<span class="k">♪</span>');put('m1','<span class="dim">'+esc(L.nothing)+'</span>');put('m2','')}
+ if(muted)put('m2','<span class="er">'+esc(L.muted)+'</span>')}
+paintMedia();
+function weather(w){
+ if(!w||!w.current)return;var c=w.current,d=w.daily;
+ $('wxt').textContent=w.name||L.weather;
+ $('wx0').innerHTML='<b>'+Math.round(c.temperature_2m)+'°</b> '+(L.wmo[c.weather_code]||'');
+ $('wx1').innerHTML='<span class="k">'+L.feels+'</span> '+Math.round(c.apparent_temperature)+'° <span class="k">'+L.hum+'</span> '+c.relative_humidity_2m+'%';
+ function day(i,n){return '<span class="k" style="width:3.2em;display:inline-block">'+n+'</span><b>'+Math.round(d.temperature_2m_max[i])+'°</b>/'+Math.round(d.temperature_2m_min[i])+'° '+(d.precipitation_probability_max[i]>=20?'<span class="wa">'+d.precipitation_probability_max[i]+'%</span>':'')}
+ if(d&&d.time){$('wx2').innerHTML=day(0,L.today);for(var i=1;i<3&&i<d.time.length;i++)$('wx'+(i+2)).innerHTML=day(i,L.days[new Date(d.time[i]+'T12:00').getDay()])}
+}
+var notL=[];
+function notifs(d){notL=(d&&d.items)||[];paintNotifs()}
+function paintNotifs(){var now=Date.now();
+ put('nl',notL.length?notL.slice(0,3).map(function(n){var fresh=now-n.ts<120000;
+  return '<div class="n'+(fresh?' new':'')+'"><span class="h">'+esc(n.h)+'</span><span class="a">'+esc(n.app)+'</span><span class="x">'+esc(n.title)+(n.text?' — '+esc(n.text):'')+'</span></div>'}).join(''):'<div class="n dim">'+esc(L.noNotifs)+'</div>')}
+setInterval(paintNotifs,30000);
+
+/* ---------------- buttons (up to 11 from the config + back) ---------------- */
+(function(){
+ var B=(CONF.buttons||[]).slice(0,11),K='1234567890-',g=$('v-buttons');
+ B.push({id:'',label:L.back});
+ B.forEach(function(x,i){var e=document.createElement('button');e.className='b';
+  e.innerHTML='<span class="n">'+(i==B.length-1?'=':K.charAt(i))+'</span><span class="t">'+esc(x.label)+'</span>';
+  e.onclick=function(ev){ev.stopPropagation();e.className='b on';setTimeout(function(){e.className='b'},300);
+   if(!x.id){go('status');return}
+   var r=new XMLHttpRequest();r.open('POST','/api/button/'+encodeURIComponent(x.id));
+   r.onload=function(){if(r.status>=300)e.className='b err'};r.onerror=function(){e.className='b err'};r.send();
+   setTimeout(function(){go('status')},800)};
+  g.appendChild(e)});
+})();
+
+/* ---------------- processes (own SSE stream, only while visible) ---------------- */
+var esp=null,rows=0;
+function procsOpen(){$('tb').innerHTML='<tr><td class="dim" colspan="5">'+esc(L.waiting)+'</td></tr>';
+ esp=new EventSource('/api/procs');esp.addEventListener('procs',function(e){try{paintProcs(JSON.parse(e.data))}catch(x){}})}
+function procsClose(){if(esp){esp.close();esp=null}}
+function paintProcs(d){
+ if(!d||!d.procs)return;
+ var tot=d.cores.reduce(function(a,b){return a+b},0)/d.cores.length;
+ $('res').innerHTML='CPU <span class="'+lvl(tot,60,85)+'">'+Math.round(tot)+'%</span>  RAM <b>'+gb(d.memUsed)+'</b>/'+gb(d.memTotal)+'  '+L.load+' '+d.load.toFixed(1);
+ $('cores').innerHTML=d.cores.map(function(c,i){return '<div class="cr"><i style="height:'+Math.max(2,c*0.8)+'%;background:'+COL[lvl(c,60,85)]+'"></i><span>'+i+'</span></div>'}).join('');
+ if(!rows){var h=$('v-procs').clientHeight-$('tb').getBoundingClientRect().top;rows=Math.max(4,Math.floor(h/parseFloat(getComputedStyle($('v-procs')).fontSize)/1.18))}
+ var max=Math.max(5,d.procs[0]?d.procs[0].cpu:0);
+ $('tb').innerHTML=d.procs.slice(0,rows).map(function(x){var cl=lvl(x.cpu,25,60);
+  return '<tr><td>'+esc(x.n)+'</td><td class="r '+cl+'">'+(x.cpu<10?x.cpu.toFixed(1):Math.round(x.cpu))+'</td><td><span class="u" style="width:'+Math.min(100,100*x.cpu/max)+'%;background:'+COL[cl]+'"></span></td><td class="r">'+gb(x.mem)+'</td><td class="r dim">'+x.c+'</td></tr>'}).join('');
+}
+
+/* ---------------- doorbell ---------------- */
+function bellEnter(){vibrate(1500);$('dhour').textContent=bell.h||'--:--';$('dbar').innerHTML=esc(L.rangAt)+' <b>'+esc(bell.h||'')+'</b>';bellCountdown();camsStart()}
+function bellCountdown(){if(!bell)return;var q=Math.round((bell.secs||75)-(Date.now()-bell.at)/1000);
+ if(q<=0){bell=null;refresh();return}$('dleft').textContent=q+' s'}
+/* video: MSE over go2rtc's WebSocket (fMP4 with the camera's H.264 as is: no transcoding anywhere) */
+var cams=[];
+function camsStart(){camsStop();(CONF.cameras||[]).slice(0,2).forEach(function(c,i){cams.push(cam($('cam'+i),c.src))})}
+function camsStop(){cams.forEach(function(c){c.stop()});cams=[]}
+function cam(box,src){
+ var msg=box.querySelector('.msg'),v=document.createElement('video'),ws=null,ms=null,sb=null,q=[],done=false,retry=null;
+ v.muted=true;v.autoplay=true;v.setAttribute('playsinline','');box.appendChild(v);msg.style.display='';msg.textContent=L.connecting;
+ function codecs(){var c=['avc1.640029','avc1.64002A','avc1.640033','avc1.4D401F','avc1.42E01E'],ok=[];
+  for(var i=0;i<c.length;i++)if(window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="'+c[i]+'"'))ok.push(c[i]);return ok.join(',')}
+ function push(){if(!sb||sb.updating||!q.length)return;try{sb.appendBuffer(q.shift())}catch(e){q=[]}}
+ function open(){if(done)return;
+  ms=new MediaSource();v.src=URL.createObjectURL(ms);
+  ms.addEventListener('sourceopen',function(){
+   ws=new WebSocket(CONF.go2rtc.replace(/^http/,'ws')+'/api/ws?src='+encodeURIComponent(src));ws.binaryType='arraybuffer';
+   ws.onopen=function(){ws.send(JSON.stringify({type:'mse',value:codecs()}))};
+   ws.onmessage=function(e){
+    if(typeof e.data==='string'){var m=JSON.parse(e.data);
+     if(m.type==='mse'){sb=ms.addSourceBuffer(m.value);sb.mode='segments';
+      sb.addEventListener('updateend',function(){
+       var b=sb.buffered;
+       if(b.length){var e1=b.end(b.length-1),s0=b.start(0);
+        if(v.currentTime<e1-1.5)v.currentTime=e1-0.3; /* stay at the live edge */
+        if(!sb.updating&&e1-s0>20){try{sb.remove(s0,e1-10);return}catch(x){}}}
+       push()});
+      msg.style.display='none'}
+     else if(m.type==='error'){msg.style.display='';msg.textContent=L.noVideo}
+     return}
+    q.push(e.data);push();if(v.paused)v.play()};
+   ws.onclose=function(){if(!done){msg.style.display='';msg.textContent=L.reconnecting;cleanup();retry=setTimeout(open,2000)}};
+  });
+ }
+ function cleanup(){if(ws){ws.onclose=null;try{ws.close()}catch(e){}ws=null}sb=null;q=[];
+  if(v.src){try{URL.revokeObjectURL(v.src)}catch(e){}v.removeAttribute('src');v.load()}}
+ open();
+ return{stop:function(){done=true;clearTimeout(retry);cleanup();if(v.parentNode)box.removeChild(v)}};
+}
+
+/* ---------------- away: one tap runs the configured wake command ---------------- */
+var waking=0;
+function awayText(){if(waking)return;
+ $('awT').textContent=tr(place&&place.place?L.awayT.replace('{place}',String(place.place).toUpperCase()):L.awayElsewhere);
+ $('awS').textContent=CONF.canWake?(CONF.awayHint||L.awayS):''}
+function wake(){if(!CONF.canWake||(waking&&Date.now()-waking<15000))return;waking=Date.now();
+ $('awT').textContent=CONF.wakingText||L.waking;$('awS').textContent=L.wakingS;
+ var r=new XMLHttpRequest();r.open('POST','/api/wake');r.onerror=function(){waking=0;$('awS').textContent=tr(L.noReach)};r.send()}
+
+/* ---------------- off: one tap calls the power-on URL (e.g. a Home Assistant webhook) ---------------- */
+var powering=0;
+function offText(){if(powering)return;$('offT').textContent=tr(L.offT);$('offS').textContent=L.offS}
+function powerOn(){if(powering)return;
+ if(!POWER_ON_URL){$('offS').textContent=L.noUrl;return}
+ powering=Date.now();$('offT').textContent=tr(L.powering);$('offS').textContent=L.poweringS;
+ try{fetch(POWER_ON_URL,{method:'POST',mode:'no-cors'}).catch(function(){$('offS').textContent=L.noPower;powering=0})}
+ catch(x){var r=new XMLHttpRequest();r.open('POST',POWER_ON_URL);r.send()}}
+
+go('status');connect();
+</script>
+</body></html>

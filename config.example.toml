@@ -1,0 +1,67 @@
+# ~/.config/hellpanel/config.toml (or $HELLPANEL_CONFIG). Every key is optional.
+# Secrets never go here: only paths to the files holding them (read at startup, never logged).
+
+port = 8780            # panel port for the phone (adb reverse over USB, or Wi-Fi); binds 0.0.0.0
+local_port = 8781      # host-only (127.0.0.1): PUT /api/place, POST /api/doorbell/test, GET /api/health
+# name = "MYPC"        # panel title (default: hostname in upper case)
+lang = "en"            # "en" or "es"
+fast_ms = 250          # CPU, RAM, network period while someone is watching
+gpu_ms = 1000          # GPU busy period (each amdgpu read costs ~1 ms of CPU)
+# iface = "eth0"       # default: interface of the default route
+ping = "1.1.1.1"
+# power_on_url_file = "~/.config/hellpanel/power-on-url"   # URL POSTed by the "PC is off" screen (e.g. HA webhook)
+
+[[disk]]
+name = "/"
+path = "/"
+
+# [[disk]]
+# name = "Games"
+# path = "~/Games"
+
+# Weather (Open-Meteo, no key). Off unless lat and lon are set.
+# [weather]
+# name = "BERLIN"
+# lat = 52.52
+# lon = 13.40
+# timezone = "auto"
+
+# Buttons page: up to 11 (key 12 is "back"). Only these commands can be run from the phone.
+[[button]]
+id = "terminal"
+label = "Terminal"
+cmd = ["foot"]
+
+[[button]]
+id = "playpause"
+label = "Play / Pause"
+cmd = ["playerctl", "play-pause"]
+
+[[button]]
+id = "mute"
+label = "Mute"
+cmd = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
+
+# Place: when the PC is used from somewhere else (TV), the switcher calls PUT /api/place {"place":"tv","panel":false}
+# and the phone goes dark; a tap runs wake_cmd.
+# [place]
+# wake_cmd = ["~/.local/bin/display-switch", "1"]
+# startup_state = "~/.local/state/display-switch/mode"      # file with the current place name (read at startup)
+# startup_conf = "~/.config/display-switch/places.conf"     # INI: [place] sections with panel = yes|si
+
+# Doorbell via Home Assistant + cameras via go2rtc (MSE, H.264 passthrough).
+# [doorbell]
+# ha_credentials = "~/.config/hellpanel/ha.env"   # lines HA_URL=https://... and TOKEN=...
+# entity = "binary_sensor.front_door_visitor"
+# seconds = 75
+# go2rtc = "http://192.168.1.20:1984"
+# [[doorbell.camera]]
+# src = "front_door"
+# label = "DOOR"
+# [[doorbell.camera]]
+# src = "street"
+# label = "STREET"
+
+[adb]
+enabled = true
+server = "127.0.0.1:5037"

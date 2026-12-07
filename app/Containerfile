@@ -1,0 +1,15 @@
+# Reproducible build image for the HellPanel APK: pinned base image (digest) and SDK (sha1 from Google's
+# repository2-3.xml). No Gradle: aapt2 + javac + d8 + zipalign + apksigner. Used by app/build.
+FROM docker.io/library/eclipse-temurin:17-jdk-noble@sha256:577fa5d980cb739487b0799a26f1acedcb0eb5b2987db536c14419ada7338521
+
+RUN apt-get update && apt-get install -y --no-install-recommends unzip zip && rm -rf /var/lib/apt/lists/*
+
+# build-tools 35.0.1 and platform android-35 r02
+ADD https://dl.google.com/android/repository/build-tools_r35.0.1_linux.zip /tmp/bt.zip
+ADD https://dl.google.com/android/repository/platform-35_r02.zip /tmp/pl.zip
+RUN echo "e009a9b188cfeb1d2b4c318ab5cb4f1ddc368861  /tmp/bt.zip" | sha1sum -c - \
+ && echo "0bb560a90a7a2cbd0dd8348224d518b638fe7949  /tmp/pl.zip" | sha1sum -c - \
+ && mkdir -p /sdk && cd /sdk && unzip -q /tmp/bt.zip && mv android-* build-tools \
+ && unzip -q /tmp/pl.zip && mv android-* platform && rm /tmp/*.zip && ls /sdk
+
+ENV PATH=/sdk/build-tools:$PATH ANDROID_JAR=/sdk/platform/android.jar

@@ -1,0 +1,13 @@
+[Unit]
+Description=hellpanel: phone status panel agent
+After=dbus.socket pipewire-pulse.socket
+Wants=dbus.socket
+
+[Service]
+ExecStart=%h/.local/bin/hellpanel
+Restart=always
+RestartSec=3
+MemoryMax=64M
+
+[Install]
+WantedBy=default.target

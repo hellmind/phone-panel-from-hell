@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Builds and installs the agent: ~/.local/bin/hellpanel, the user service (if missing) and a config (if missing).
+set -euo pipefail
+cd "$(dirname "$0")"
+cargo build --release
+install -m755 target/release/hellpanel ~/.local/bin/hellpanel.new && mv ~/.local/bin/hellpanel.new ~/.local/bin/hellpanel
+U=~/.config/systemd/user/hellpanel.service
+[ -f $U ] || { mkdir -p "$(dirname $U)"; cp systemd/hellpanel.service $U; systemctl --user daemon-reload; systemctl --user enable hellpanel.service; }
+[ -f ~/.config/hellpanel/config.toml ] || { mkdir -p ~/.config/hellpanel; cp config.example.toml ~/.config/hellpanel/config.toml; }
+systemctl --user restart hellpanel.service
+sleep 1; systemctl --user --no-pager --lines=3 status hellpanel.service | tail -4

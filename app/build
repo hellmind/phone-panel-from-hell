@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Builds the HellPanel APK in a Podman container with pinned versions (see Containerfile).
+#   PANEL_URLS="http://127.0.0.1:8780 http://192.168.1.10:8780" app/build [versionCode]   → app/out/hellpanel.apk
+#   PROBE=1 ...  → without the HOME category (test next to another launcher)
+# Signing key: $KEY_DIR (default ~/secrets/hellpanel-key), created on first run. Keep it: without it the installed
+# app cannot be updated (Android requires the same signature).
+set -euo pipefail
+cd "$(dirname "$0")"
+IMG=localhost/hellpanel-apk:1
+KEY_DIR=${KEY_DIR:-~/secrets/hellpanel-key}
+podman image exists $IMG || podman build -t $IMG -f Containerfile .
+if [ ! -f "$KEY_DIR/hellpanel.jks" ]; then
+  mkdir -p "$KEY_DIR" && chmod 700 "$KEY_DIR"
+  head -c 24 /dev/urandom | base64 > "$KEY_DIR/hellpanel.pass" && chmod 600 "$KEY_DIR/hellpanel.pass"
+  podman run --rm -v "$KEY_DIR":/key:Z $IMG keytool -genkeypair -keystore /key/hellpanel.jks -storepass:file /key/hellpanel.pass \
+    -alias hellpanel -keyalg RSA -keysize 3072 -validity 36500 -dname "CN=HellPanel" >/dev/null
+  echo "new signing key in $KEY_DIR (keep it)"
+fi
+mkdir -p out
+podman run --rm --network=none -e VERSION="${1:-1}" -e PROBE="${PROBE:-0}" -e PANEL_URLS="${PANEL_URLS:-http://127.0.0.1:8780}" \
+  -v "$PWD":/src:ro,Z -v "$PWD/out":/out:Z -v "$KEY_DIR":/key:ro,Z $IMG bash /src/build-in-container.sh
