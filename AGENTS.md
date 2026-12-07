@@ -123,6 +123,7 @@ variables and the `.bar`/`.b` rules to restyle. Sizes are in `vh` so it scales t
   `PANEL_URLS="http://127.0.0.1:8780 http://192.168.1.10:8780" app/build 2`.
 - Every 10 s probes `/api/health` on each origin; switches to the first one that answers, prefers earlier ones.
 - Saves the last page HTML to app storage; loads it with `loadDataWithBaseURL(origin)` if nothing answers.
+- `screenOrientation="sensorLandscape"`: either landscape side, follows the phone when flipped.
 - Flags: keep screen on, fullscreen, show when locked, dismiss keyguard. `minSdk 21`, `targetSdk 22` (no runtime
   permissions, cleartext allowed).
 - `PROBE=1 app/build` drops the HOME category (marker `<!--HOME-->` in the manifest) for testing next to the current

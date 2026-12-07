@@ -15,7 +15,7 @@ use std::time::Duration;
 use zbus::message::Type;
 use zbus::zvariant::OwnedValue;
 
-const IGNORE: [&str; 2] = ["phonebox-notifs", "hellpanel"];
+const IGNORE: [&str; 1] = ["hellpanel"];
 const REPEAT_MS: u64 = 10 * 60 * 1000;
 const MAX: usize = 20;
 
