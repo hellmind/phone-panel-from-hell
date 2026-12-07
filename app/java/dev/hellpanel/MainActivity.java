@@ -84,6 +84,14 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onDestroy() {
+        // a destroyed activity's WebView keeps running JS (and its SSE stream) unless destroyed explicitly
+        h.removeCallbacksAndMessages(null);
+        web.destroy();
+        super.onDestroy();
+    }
+
+    @Override
     public void onBackPressed() {
         // it is the launcher: back does nothing
     }

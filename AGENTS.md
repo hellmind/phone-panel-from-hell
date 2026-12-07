@@ -191,7 +191,10 @@ Consequences already applied:
 7. WebView 95 MSE: test codecs with `MediaSource.isTypeSupported`; go2rtc must send H.264 (no transcoding needed).
 8. `rsync --delete` to a build copy removes an untracked `Cargo.lock`: keep it committed.
 9. Doorbell: test with `POST /api/doorbell/test`, not by triggering the real sensor (real automations may notify people).
-10. Launcher: `adb shell pm hide dev.hellpanel` (no root needed on the reference phone; verify on yours) makes Android fall back to the previous
+10. **One activity instance only.** Starting it with `am start -n` and then pressing Home left two instances in two
+    tasks (two WebViews, duplicate SSE streams, double phone CPU). Make it the launcher and use the Home key; the app
+    destroys its WebView in `onDestroy`. Quick check: `GET /api/health` → `clients` should equal the number of screens.
+11. Launcher: `adb shell pm hide dev.hellpanel` (no root needed on the reference phone; verify on yours) makes Android fall back to the previous
     preferred HOME app; `pm unhide` brings it back. Useful as an instant rollback.
 
 ## Security model
