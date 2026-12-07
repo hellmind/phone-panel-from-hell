@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-The embedded font files web/panelmono-400.woff2 and web/panelmono-700.woff2 are
-subsets of IBM Plex Mono (Copyright 2017 IBM Corp.), renamed "PanelMono" because
-"Plex" is a Reserved Font Name, licensed under the SIL Open Font License 1.1
-(see OFL.txt).

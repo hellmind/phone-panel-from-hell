@@ -8,4 +8,4 @@ Rust agent (~4 MB RAM, ~0 % CPU when nobody watches), single-file HTML/ES5 clien
 
 This repository is written for AI coding agents: start with [AGENTS.md](AGENTS.md).
 
-License: MIT (code), SIL OFL 1.1 (embedded IBM Plex Mono subset, renamed PanelMono).
+License: MIT (code, see LICENSE). Embedded font: IBM Plex Mono subset renamed PanelMono, SIL OFL 1.1 (see web/FONT-NOTICE, web/OFL.txt).
