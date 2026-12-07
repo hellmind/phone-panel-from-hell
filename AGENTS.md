@@ -195,7 +195,10 @@ Consequences already applied:
 10. **One activity instance only.** Starting it with `am start -n` and then pressing Home left two instances in two
     tasks (two WebViews, duplicate SSE streams, double phone CPU). Make it the launcher and use the Home key; the app
     destroys its WebView in `onDestroy`. Quick check: `GET /api/health` → `clients` should equal the number of screens.
-11. Launcher: `adb shell pm hide dev.hellpanel` (no root needed on the reference phone; verify on yours) makes Android fall back to the previous
+11. **Dead viewers.** A phone that drops off Wi-Fi never closes its SSE stream; the kernel would keep it (and the
+    measurers) alive ~15 min. The panel listener sets TCP keepalive (20 s + 3×5 s) and `TCP_USER_TIMEOUT` 30 s
+    (`main.rs` `drop_dead_peers`): measured drop after 31 s with the peer's packets firewalled.
+12. Launcher: `adb shell pm hide dev.hellpanel` (no root needed on the reference phone; verify on yours) makes Android fall back to the previous
     preferred HOME app; `pm unhide` brings it back. Useful as an instant rollback.
 
 ## Security model

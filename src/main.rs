@@ -14,6 +14,7 @@ mod util;
 mod weather;
 mod web;
 
+use axum::serve::ListenerExt;
 use std::future::IntoFuture;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -91,5 +92,22 @@ async fn main() {
         .unwrap_or_else(|e| panic!("cannot bind port {}: {e}", app.cfg.port));
     eprintln!("hellpanel {} on :{} (local :{})", app.version, app.cfg.port, app.cfg.local_port);
     tokio::spawn(axum::serve(local, web::local_routes(app.clone())).into_future());
-    axum::serve(lan, web::routes(app)).await.unwrap();
+    axum::serve(lan.tap_io(drop_dead_peers), web::routes(app)).await.unwrap();
+}
+
+/// A phone that leaves the network (Wi-Fi off, out of range) never closes its SSE stream: without this the agent keeps
+/// counting it as a viewer (and measuring) until the kernel gives up, ~15 min later. TCP_USER_TIMEOUT closes the
+/// connection when sent data stays unacknowledged for 30 s (SSE sends every `fast_ms`, so this is what fires);
+/// keepalive covers idle connections. Via adb reverse the peer is the local adb server, which closes by itself.
+fn drop_dead_peers(s: &mut tokio::net::TcpStream) {
+    use std::os::fd::AsRawFd;
+    let fd = s.as_raw_fd();
+    let set = |level, opt, v: libc::c_int| unsafe {
+        libc::setsockopt(fd, level, opt, &v as *const _ as *const libc::c_void, std::mem::size_of::<libc::c_int>() as u32);
+    };
+    set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 20);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 5);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3);
+    set(libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, 30_000);
 }
