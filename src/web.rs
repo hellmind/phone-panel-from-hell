@@ -5,10 +5,11 @@
 use crate::hub::{Event, Hub};
 use crate::{util, App};
 use axum::body::Bytes;
-use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
+use axum::extract::{Path, Request, State};
+use axum::http::{header, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::sse::{self, KeepAlive, Sse};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::Stream;
@@ -55,6 +56,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/api/button/{id}", post(button))
         .route("/api/wake", post(wake))
         .route("/api/health", get(health))
+        .layer(middleware::from_fn_with_state(Arc::new(app.cfg.allowed_hosts.clone()), guard))
         .with_state(app)
 }
 
@@ -63,7 +65,63 @@ pub fn local_routes(app: Arc<App>) -> Router {
         .route("/api/place", put(place))
         .route("/api/doorbell/test", post(doorbell_test))
         .route("/api/health", get(health))
+        .layer(middleware::from_fn_with_state(Arc::new(app.cfg.allowed_hosts.clone()), guard))
         .with_state(app)
+}
+
+/// Both listeners are reachable from any web page open in a browser on the PC (127.0.0.1) or on the LAN, and a page
+/// can send a POST without reading the answer (form or `fetch` no-cors: no CORS preflight). Without this, any site
+/// could press the buttons (`POST /api/button/ID`) or fire the doorbell view, and with DNS rebinding (a public name
+/// that resolves to 127.0.0.1) it could also read the SSE streams (notification texts). So:
+/// - `Host` must be an IP address, a name without dots (`localhost`, the hostname), a LAN-only suffix (`.local`,
+///   `.lan`, `.localhost`, `.home.arpa`, `.internal`) or one of `allowed_hosts`: a rebinding attacker only controls
+///   public names.
+/// - a POST/PUT/… that carries `Origin` (browsers always send it) must come from the page served on that same host.
+///   Clients without `Origin` (curl, scripts, the app's health probe) are not browsers and pass.
+async fn guard(State(extra): State<Arc<Vec<String>>>, req: Request, next: Next) -> Response {
+    let h = req.headers();
+    let host = h.get(header::HOST).map(|v| v.to_str().unwrap_or(""));
+    let origin = h.get(header::ORIGIN).map(|v| v.to_str().unwrap_or("null"));
+    if allowed(req.method(), host, origin, &extra) {
+        next.run(req).await
+    } else {
+        eprintln!("refused {} {} (Host {:?}, Origin {:?})", req.method(), req.uri().path(), host, origin);
+        StatusCode::FORBIDDEN.into_response()
+    }
+}
+
+fn allowed(method: &Method, host: Option<&str>, origin: Option<&str>, extra: &[String]) -> bool {
+    let Some(host) = host else { return true }; // HTTP/1.0 without Host: not a browser
+    if !host_ok(host, extra) {
+        return false;
+    }
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return true;
+    }
+    match origin {
+        None => true,
+        // "null" (sandboxed iframe, file:) and any other site are refused
+        Some(o) => o.strip_prefix("http://").or_else(|| o.strip_prefix("https://")).is_some_and(|o| o.eq_ignore_ascii_case(host)),
+    }
+}
+
+fn host_ok(host: &str, extra: &[String]) -> bool {
+    if let Some(r) = host.strip_prefix('[') {
+        // [IPv6]:port
+        return r.split_once(']').is_some_and(|(ip, _)| ip.parse::<std::net::Ipv6Addr>().is_ok());
+    }
+    let name = match host.rsplit_once(':') {
+        Some((n, p)) if p.bytes().all(|b| b.is_ascii_digit()) => n,
+        _ => host,
+    };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    name.parse::<std::net::Ipv4Addr>().is_ok()
+        || !name.contains('.')
+        || [".localhost", ".local", ".lan", ".home.arpa", ".internal"].iter().any(|s| name.ends_with(s))
+        || extra.iter().any(|x| x.trim_end_matches('.').eq_ignore_ascii_case(&name))
 }
 
 async fn panel(State(app): State<Arc<App>>) -> impl IntoResponse {
@@ -210,4 +268,68 @@ pub fn rang(app: &Arc<App>) {
 async fn doorbell_test(State(app): State<Arc<App>>) -> StatusCode {
     rang(&app);
     StatusCode::NO_CONTENT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GET: &Method = &Method::GET;
+    const POST: &Method = &Method::POST;
+
+    #[test]
+    fn hosts() {
+        let none: &[String] = &[];
+        for h in ["127.0.0.1:8780", "192.168.1.10:8780", "[::1]:8780", "localhost:8780", "LOCALHOST", "nuc:8780",
+            "nuc.local:8780", "pc.lan", "pc.home.arpa:8780", "a.localhost:8780", "localhost.:8780"] {
+            assert!(host_ok(h, none), "{h}");
+        }
+        for h in ["evil.example:8780", "127.0.0.1.nip.io:8780", "rebind.attacker.com", "", ":8780", "[evil]:8780",
+            "pc.lan.evil.com"] {
+            assert!(!host_ok(h, none), "{h}");
+        }
+        let extra = vec!["pc.tail1234.ts.net".to_string()];
+        assert!(host_ok("PC.tail1234.ts.net:8780", &extra));
+        assert!(!host_ok("other.ts.net:8780", &extra));
+    }
+
+    #[test]
+    fn requests() {
+        let h = Some("127.0.0.1:8780");
+        // the panel itself, curl, the app's probe
+        assert!(allowed(POST, h, Some("http://127.0.0.1:8780"), &[]));
+        assert!(allowed(POST, Some("192.168.1.10:8780"), Some("http://192.168.1.10:8780"), &[]));
+        assert!(allowed(POST, h, None, &[]));
+        assert!(allowed(GET, h, Some("https://evil.example"), &[]));
+        assert!(allowed(POST, None, None, &[]));
+        // another site (CSRF), a sandboxed frame, DNS rebinding
+        assert!(!allowed(POST, h, Some("https://evil.example"), &[]));
+        assert!(!allowed(POST, h, Some("http://127.0.0.1:9999"), &[]));
+        assert!(!allowed(POST, h, Some("null"), &[]));
+        assert!(!allowed(POST, Some("evil.example:8780"), Some("http://evil.example:8780"), &[]));
+        assert!(!allowed(GET, Some("evil.example:8780"), None, &[]));
+    }
+
+    /// Through the real middleware and HTTP stack.
+    #[tokio::test]
+    async fn layer() {
+        use std::future::IntoFuture;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let r = Router::new().route("/b", post(|| async { StatusCode::NO_CONTENT }))
+            .layer(middleware::from_fn_with_state(Arc::new(vec![]), guard));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = l.local_addr().unwrap();
+        tokio::spawn(axum::serve(l, r).into_future());
+        let status = |extra: String| async move {
+            let mut s = tokio::net::TcpStream::connect(a).await.unwrap();
+            let req = format!("POST /b HTTP/1.1\r\nHost: {a}\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n");
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut b = String::new();
+            s.read_to_string(&mut b).await.unwrap();
+            b[9..12].to_string()
+        };
+        assert_eq!(status(String::new()).await, "204");
+        assert_eq!(status(format!("Origin: http://{a}\r\n")).await, "204");
+        assert_eq!(status("Origin: https://evil.example\r\n".into()).await, "403");
+    }
 }

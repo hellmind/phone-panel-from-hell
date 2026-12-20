@@ -32,6 +32,9 @@ pub struct Config {
     pub place: Place,
     pub doorbell: Doorbell,
     pub adb: Adb,
+    /// Extra host names the panel may be opened by (besides IPs, `localhost`, names without dots and `.local`/`.lan`
+    /// names), e.g. a Tailscale MagicDNS name. Requests with any other `Host` are refused (DNS rebinding).
+    pub allowed_hosts: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -118,6 +121,7 @@ impl Default for Config {
             place: Place::default(),
             doorbell: Doorbell::default(),
             adb: Adb::default(),
+            allowed_hosts: vec![],
         }
     }
 }

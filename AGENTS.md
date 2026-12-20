@@ -207,6 +207,11 @@ Consequences already applied:
   configured buttons. Keep it on a trusted LAN or USB only (bind stays 0.0.0.0 for Wi-Fi fallback; firewall it).
 - The phone can only run commands listed in `[[button]]` / `place.wake_cmd`; ids are looked up, nothing from the
   request reaches argv.
+- Browser pages are not trusted callers (`web.rs` `guard`, both ports): `Host` must be an IP, a dotless name,
+  `.local`/`.lan`/`.localhost`/`.home.arpa`/`.internal` or listed in `allowed_hosts` (DNS rebinding), and a non-GET
+  request carrying `Origin` must come from that same host (CSRF: any site open on the PC could otherwise POST
+  `/api/button/ID` or the doorbell test without a preflight). curl/scripts send no `Origin` and pass. Refusals → 403,
+  logged.
 - The power-on URL is embedded in the served page (the "off" view needs it without the PC). Treat it as LAN-visible.
 - The Home Assistant token stays in the agent; the phone never talks to HA. Cameras are fetched from go2rtc directly
   by the phone, so go2rtc must be reachable from it.
