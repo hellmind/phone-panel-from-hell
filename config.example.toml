@@ -10,6 +10,9 @@ gpu_ms = 1000          # GPU busy period (each amdgpu read costs ~1 ms of CPU)
 # iface = "eth0"       # default: interface of the default route
 ping = "1.1.1.1"
 # power_on_url_file = "~/.config/hellpanel/power-on-url"   # URL POSTed by the "PC is off" screen (e.g. HA webhook)
+# Both ports only answer requests addressed to an IP, localhost, a name without dots or a .local/.lan name (DNS
+# rebinding guard). Add here any other name the phone or a browser uses to open the panel (e.g. a Tailscale name).
+# allowed_hosts = ["mypc.tail1234.ts.net"]
 
 [[disk]]
 name = "/"
