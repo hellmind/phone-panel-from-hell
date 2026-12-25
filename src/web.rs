@@ -149,14 +149,32 @@ fn sse(hub: &Arc<Hub>, first: Option<Event>) -> Sse<impl Stream<Item = Result<ss
     Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
-async fn events(State(app): State<Arc<App>>) -> impl IntoResponse {
-    let hist = app.history.lock().unwrap().json();
-    let hello = format!(r#"{{"v":"{}","t":{},"hist":{}}}"#, app.version, util::now_ms(), hist);
-    sse(&app.hub, Some(Event { name: "hello", data: hello.into() }))
+/// Open SSE streams (`/api/events` + `/api/procs`) at most. A phone uses one or two; each stream costs a socket and
+/// keeps the measurers running. Beyond it: 503 (the client's EventSource is recreated later by the panel's watchdog).
+pub const MAX_STREAMS: usize = 32;
+
+fn streams_full(app: &App) -> bool {
+    let n = app.hub.count() + app.hub_procs.count();
+    if n >= MAX_STREAMS {
+        eprintln!("refused SSE stream: {n} open");
+    }
+    n >= MAX_STREAMS
 }
 
-async fn procs(State(app): State<Arc<App>>) -> impl IntoResponse {
-    sse(&app.hub_procs, None)
+async fn events(State(app): State<Arc<App>>) -> Response {
+    if streams_full(&app) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let hist = app.history.lock().unwrap().json();
+    let hello = format!(r#"{{"v":"{}","t":{},"hist":{}}}"#, app.version, util::now_ms(), hist);
+    sse(&app.hub, Some(Event { name: "hello", data: hello.into() })).into_response()
+}
+
+async fn procs(State(app): State<Arc<App>>) -> Response {
+    if streams_full(&app) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    sse(&app.hub_procs, None).into_response()
 }
 
 /// Runs a command outside the service cgroup (systemd-run), so restarting hellpanel does not kill what it opened.
@@ -183,9 +201,16 @@ fn launch(cmd: &[String]) -> bool {
     }
 }
 
+/// Button presses allowed: 20 at once, then 5 per second. Faster than anyone taps (repeated volume taps included), but
+/// a script hammering `/api/button/ID` cannot fork thousands of `systemd-run` per second.
+pub fn taps() -> crate::limits::Bucket {
+    crate::limits::Bucket::new(20, Duration::from_millis(200))
+}
+
 /// Only commands listed in the config can run; nothing arbitrary comes from the phone.
 async fn button(State(app): State<Arc<App>>, Path(id): Path<String>) -> StatusCode {
     match app.cfg.buttons.iter().find(|b| b.id == id) {
+        Some(_) if !app.taps.lock().unwrap().take(std::time::Instant::now()) => StatusCode::TOO_MANY_REQUESTS,
         Some(b) if launch(&b.cmd) => StatusCode::NO_CONTENT,
         Some(_) => StatusCode::INTERNAL_SERVER_ERROR,
         None => StatusCode::NOT_FOUND,
@@ -331,5 +356,47 @@ mod tests {
         assert_eq!(status(String::new()).await, "204");
         assert_eq!(status(format!("Origin: http://{a}\r\n")).await, "204");
         assert_eq!(status("Origin: https://evil.example\r\n".into()).await, "403");
+    }
+
+    fn test_app(cfg: crate::config::Config) -> Arc<App> {
+        Arc::new(App {
+            hub: crate::hub::Hub::new(),
+            hub_procs: crate::hub::Hub::new(),
+            history: crate::metrics::History::new(),
+            gpu: std::sync::Mutex::new(None),
+            panel: Bytes::new(),
+            version: "v".into(),
+            woken: std::sync::Mutex::new(None),
+            taps: std::sync::Mutex::new(taps()),
+            started: Instant::now(),
+            cfg,
+        })
+    }
+
+    #[tokio::test]
+    async fn sse_streams_are_capped() {
+        let app = test_app(Default::default());
+        let mut open = vec![];
+        for i in 0..MAX_STREAMS {
+            let r = if i % 2 == 0 { events(State(app.clone())).await } else { procs(State(app.clone())).await };
+            assert_eq!(r.status(), StatusCode::OK);
+            open.push(r);
+        }
+        assert_eq!(events(State(app.clone())).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(procs(State(app.clone())).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        open.pop(); // a client goes away: its place is free again
+        assert_eq!(events(State(app.clone())).await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn button_presses_are_rate_limited() {
+        // empty cmd: launch() refuses (500) without running anything
+        let b = crate::config::Button { id: "x".into(), label: "X".into(), cmd: vec![] };
+        let app = test_app(crate::config::Config { buttons: vec![b], ..Default::default() });
+        for _ in 0..20 {
+            assert_eq!(button(State(app.clone()), Path("x".into())).await, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        assert_eq!(button(State(app.clone()), Path("x".into())).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(button(State(app.clone()), Path("nope".into())).await, StatusCode::NOT_FOUND);
     }
 }
