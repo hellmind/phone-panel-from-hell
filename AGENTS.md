@@ -33,6 +33,7 @@ PC: Arch-based Linux, Hyprland (Wayland), PipeWire, AMD Ryzen + AMD GPU, user sy
 | `src/notifs.rs` | desktop notifications via D-Bus `BecomeMonitor`, last 20, persisted |
 | `src/adb.rs` | keeps `adb reverse tcp:PORT tcp:PORT` set, speaking the adb server protocol |
 | `src/doorbell.rs` | Home Assistant websocket subscription; on "on" → doorbell view with cameras |
+| `src/limits.rs` | panel-port listener: connection caps, request/idle timeouts; token bucket for button presses |
 | `src/util.rs` | helpers (`~` expansion, atomic save, base64, local time) |
 | `web/panel.html` | client; `I18N` table (`en`, `es`) |
 | `web/panelmono-*.woff2` | IBM Plex Mono subsets (OFL, renamed), embedded as base64 into the page at startup |
@@ -65,9 +66,9 @@ Port `port` (default 8780, 0.0.0.0) — reachable by the phone:
 | Method | Path | Effect |
 |--------|------|--------|
 | GET | `/` | the page |
-| GET | `/api/events` | SSE, main stream (events below) |
+| GET | `/api/events` | SSE, main stream (events below); 503 when 32 streams (events + procs) are open |
 | GET | `/api/procs` | SSE, `procs` only; counts as a separate client set |
-| POST | `/api/button/{id}` | runs the configured `cmd` of button `id` (204 / 404 / 500) |
+| POST | `/api/button/{id}` | runs the configured `cmd` of button `id` (204 / 404 / 500; 429 past 20 at once + 5/s) |
 | POST | `/api/wake` | if away: runs `place.wake_cmd`, at most every 15 s |
 | GET | `/api/health` | `{version, uptime, clients, procs_clients}` (the app probes this) |
 
@@ -212,6 +213,9 @@ Consequences already applied:
   request carrying `Origin` must come from that same host (CSRF: any site open on the PC could otherwise POST
   `/api/button/ID` or the doorbell test without a preflight). curl/scripts send no `Origin` and pass. Refusals → 403,
   logged.
+- Port `port` limits (`limits.rs`, `limits::PANEL`): 256 connections, 16 per LAN address (loopback exempt: adb
+  reverse and local browsers), a request must arrive whole within 10 s, a connection with no traffic for 120 s is
+  closed (SSE writes at least every 15 s). Over the cap the socket is closed at once. `local_port` has none of this.
 - The power-on URL is embedded in the served page (the "off" view needs it without the PC). Treat it as LAN-visible.
 - The Home Assistant token stays in the agent; the phone never talks to HA. Cameras are fetched from go2rtc directly
   by the phone, so go2rtc must be reachable from it.

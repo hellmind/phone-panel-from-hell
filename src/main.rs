@@ -6,6 +6,7 @@ mod audio;
 mod config;
 mod doorbell;
 mod hub;
+mod limits;
 mod media;
 mod metrics;
 mod notifs;
@@ -30,6 +31,8 @@ pub struct App {
     pub version: String,
     /// Last wake command run from the phone (do not repeat it on every tap).
     pub woken: Mutex<Option<Instant>>,
+    /// Button presses (each one forks systemd-run): see `web::button`.
+    pub taps: Mutex<limits::Bucket>,
     pub started: Instant,
 }
 
@@ -71,6 +74,7 @@ async fn main() {
         panel,
         version,
         woken: Mutex::new(None),
+        taps: Mutex::new(web::taps()),
         started: Instant::now(),
         cfg,
     });
@@ -92,7 +96,8 @@ async fn main() {
         .unwrap_or_else(|e| panic!("cannot bind port {}: {e}", app.cfg.port));
     eprintln!("hellpanel {} on :{} (local :{})", app.version, app.cfg.port, app.cfg.local_port);
     tokio::spawn(axum::serve(local, web::local_routes(app.clone())).into_future());
-    axum::serve(lan.tap_io(drop_dead_peers), web::routes(app)).await.unwrap();
+    let lan = limits::Limited::new(lan, limits::PANEL).tap_io(|c| drop_dead_peers(c.tcp_mut()));
+    axum::serve(lan, web::routes(app)).await.unwrap();
 }
 
 /// A phone that leaves the network (Wi-Fi off, out of range) never closes its SSE stream: without this the agent keeps
