@@ -40,12 +40,33 @@ pub fn build_panel(cfg: &crate::config::Config) -> (Bytes, String) {
     let conf = serde_json::json!({"name": cfg.name, "lang": cfg.lang, "buttons": buttons,
         "go2rtc": cfg.doorbell.go2rtc, "cameras": cfg.doorbell.cameras,
         "awayHint": cfg.place.away_hint, "wakingText": cfg.place.waking_text, "canWake": !cfg.place.wake_cmd.is_empty()});
-    let h = PANEL.replace("/*FONT*/", &(ff(400, MONO_400) + &ff(700, MONO_700)))
-        .replace("\"__CONF__\"", &conf.to_string())
-        .replace("\"__POWER_ON_URL__\"", &serde_json::Value::String(power_on).to_string());
+    let h = PANEL.replacen("/*FONT*/", &(ff(400, MONO_400) + &ff(700, MONO_700)), 1)
+        // the script's own placeholders only (the header comment names them too)
+        .replacen("CONF=\"__CONF__\"", &format!("CONF={}", script_json(&conf.to_string())), 1)
+        .replacen("POWER_ON_URL=\"__POWER_ON_URL__\"",
+            &format!("POWER_ON_URL={}", script_json(&serde_json::Value::String(power_on).to_string())), 1);
     let v = h.bytes().fold(0xcbf29ce484222325u64, |a, b| (a ^ b as u64).wrapping_mul(0x100000001b3));
     let v = format!("{:08x}", v as u32);
-    (Bytes::from(h.replace("__VERSION__", &v)), v)
+    // Only the client's own constant: a `__VERSION__` inside a configured label or name stays as written.
+    (Bytes::from(h.replacen("VERSION='__VERSION__'", &format!("VERSION='{v}'"), 1)), v)
+}
+
+/// JSON that is safe inside an inline `<script>`: a configured label like `</script>` (or `<!--`) would otherwise end
+/// the script and break the page. `<`, `>`, `&` only occur inside JSON strings, where `\u003c` etc. mean the same;
+/// U+2028/2029 are line terminators in pre-ES2019 JavaScript.
+fn script_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        match c {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 pub fn routes(app: Arc<App>) -> Router {
@@ -308,6 +329,30 @@ mod tests {
         assert!(!allowed(POST, h, Some("null"), &[]));
         assert!(!allowed(POST, Some("evil.example:8780"), Some("http://evil.example:8780"), &[]));
         assert!(!allowed(GET, Some("evil.example:8780"), None, &[]));
+    }
+
+    /// Configured text must not be able to close the inline `<script>` nor be touched by the version substitution.
+    #[test]
+    fn panel_embeds_config_safely() {
+        let nasty = "a</script><script>alert(1)</script>&<!--\u{2028}__VERSION__";
+        let cfg = crate::config::Config {
+            name: nasty.into(),
+            buttons: vec![crate::config::Button { id: "b".into(), label: nasty.into(), cmd: vec![] }],
+            ..Default::default()
+        };
+        let (page, v) = build_panel(&cfg);
+        let page = std::str::from_utf8(&page).unwrap();
+        // as many `</script>` as the template has: nothing from the config closes a script
+        assert_eq!(page.matches("</script>").count(), PANEL.matches("</script>").count());
+        assert!(!page.contains("<!--\u{2028}"));
+        assert!(page.contains(&format!("VERSION='{v}'")));
+        // the embedded JSON still decodes to the original text, placeholder included
+        let line = page.lines().find(|l| l.starts_with("var CONF=")).unwrap();
+        let json = line.strip_prefix("var CONF=").unwrap().split(",POWER_ON_URL=").next().unwrap();
+        let conf: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(conf["name"], nasty);
+        assert_eq!(conf["buttons"][0]["label"], nasty);
+        assert!(line.contains(r#",POWER_ON_URL="","#));
     }
 
     /// Through the real middleware and HTTP stack.
