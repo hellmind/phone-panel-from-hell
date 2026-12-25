@@ -55,8 +55,10 @@ phone WebView ──WebSocket (MSE)──> go2rtc (cameras, direct, not through 
 - Gating: tasks call `hub::wait_for_clients` and race their sleep against `clients.wait_for(|n| *n == 0)`. Nobody
   watching ⇒ no reads (except a 3 s history sample so graphs are full on connect).
 - Page build at startup (`web::build_panel`): replaces `/*FONT*/` (two `@font-face` with base64 data), `"__CONF__"`
-  (JSON: name, lang, cameras, canWake, …), `"__POWER_ON_URL__"`, `__VERSION__` (FNV hash of the final page). The
-  client compares `hello.v` with its `VERSION` and reloads if the agent was updated.
+  (JSON: name, lang, cameras, canWake, …), `"__POWER_ON_URL__"`, `__VERSION__` (FNV hash of the final page), each
+  only in the `var CONF=…` line. Embedded JSON has `<`, `>`, `&`, U+2028/2029 as `\u003c`… (`script_json`), so a
+  label like `</script>` cannot break the page. The client compares `hello.v` with its `VERSION` and reloads if the
+  agent was updated.
 
 ## HTTP contract
 
