@@ -19,7 +19,9 @@ struct Proc {
 struct State {
     cores: Vec<(u64, u64)>,
     procs: HashMap<u32, Proc>,
-    names: HashMap<u32, String>,
+    /// pid → (comm it was named under, group name). The comm is kept so a pid that exec'd another program (or was
+    /// reused while the view was closed) is named again instead of keeping its old group for the rest of its life.
+    names: HashMap<u32, (String, String)>,
     t0: Option<Instant>,
     pss_t: Option<Instant>,
     pss: HashMap<String, u64>,
@@ -90,7 +92,14 @@ fn measure(e: &mut State) -> Option<String> {
     // groups: name -> (cpu, rss, count, pids)
     let mut g: HashMap<String, (f64, u64, u32, Vec<u32>)> = HashMap::new();
     for (pid, p) in &bp {
-        let n = e.names.entry(*pid).or_insert_with(|| name(*pid, &p.comm)).clone();
+        let n = match e.names.get(pid) {
+            Some((c, n)) if *c == p.comm => n.clone(),
+            _ => {
+                let n = name(*pid, &p.comm);
+                e.names.insert(*pid, (p.comm.clone(), n.clone()));
+                n
+            }
+        };
         let usage = match e.procs.get(pid) {
             Some(a) if a.comm == p.comm => p.t.saturating_sub(a.t) as f64 / hz / dt * 100.0 / ncpu,
             _ => 0.0,
@@ -144,5 +153,35 @@ pub async fn task(app: Arc<App>) {
                 _ = cl.wait_for(|n| *n == 0) => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn comm(pid: u32) -> String {
+        fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
+    }
+
+    /// A shell that later `exec`s a program keeps its pid: it must move to the new program's group.
+    #[test]
+    fn exec_renames_the_group() {
+        let mut ch = std::process::Command::new("sh").args(["-c", "sleep 0.5; exec sleep 30"]).spawn().unwrap();
+        let pid = ch.id();
+        let mut e = State::default();
+        measure(&mut e); // baseline
+        measure(&mut e);
+        let before = e.names.get(&pid).map(|x| x.1.clone());
+        let t = Instant::now();
+        while comm(pid) != "sleep" && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        measure(&mut e);
+        let after = e.names.get(&pid).map(|x| x.1.clone());
+        let _ = ch.kill();
+        let _ = ch.wait();
+        assert!(before.is_some() && before.as_deref() != Some("sleep"), "named before the exec: {before:?}");
+        assert_eq!(after.as_deref(), Some("sleep"));
     }
 }
