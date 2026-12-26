@@ -33,6 +33,10 @@ struct Item {
     t0: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     nid: Option<u32>,
+    /// unique per row added in this run (0 = loaded from disk): what a pending Notify waits on. Not `ts`: a burst of
+    /// notifications lands in the same millisecond.
+    #[serde(skip)]
+    seq: u64,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -68,8 +72,9 @@ fn clean(s: &str, n: usize) -> String {
 
 struct Notifs {
     items: VecDeque<Item>,
-    /// (sender, serial of the Notify call) → item ts, until the daemon replies with the id
+    /// (sender, serial of the Notify call) → item seq, until the daemon replies with the id
     pending: VecDeque<((String, u32), u64)>,
+    seq: u64,
 }
 
 impl Notifs {
@@ -99,7 +104,9 @@ impl Notifs {
             self.items.iter().position(|x| x.app == app && x.t0.as_deref().unwrap_or(&x.title) == title
                 && x.text == body && now.saturating_sub(x.ts) < REPEAT_MS)
         });
-        let mut it = Item { ts: now, h: util::local_hhmm(), app, title: title.clone(), text: body, n: None, t0: None, nid: None };
+        self.seq += 1;
+        let mut it = Item { ts: now, h: util::local_hhmm(), app, title: title.clone(), text: body, n: None, t0: None, nid: None,
+            seq: self.seq };
         if let Some(i) = old {
             let v = self.items.remove(i).unwrap();
             if replaces == 0 || v.nid != Some(replaces) {
@@ -110,7 +117,7 @@ impl Notifs {
             }
             it.nid = v.nid;
         }
-        self.pending.push_back((key, now));
+        self.pending.push_back((key, self.seq));
         if self.pending.len() > 50 {
             self.pending.pop_front();
         }
@@ -121,8 +128,8 @@ impl Notifs {
 
     fn reply(&mut self, key: (String, u32), id: u32) -> bool {
         let Some(i) = self.pending.iter().position(|p| p.0 == key) else { return false };
-        let (_, ts) = self.pending.remove(i).unwrap();
-        match self.items.iter_mut().find(|x| x.ts == ts) {
+        let (_, seq) = self.pending.remove(i).unwrap();
+        match self.items.iter_mut().find(|x| x.seq == seq) {
             Some(it) => {
                 it.nid = Some(id);
                 true
@@ -135,7 +142,7 @@ impl Notifs {
 pub async fn task(app: Arc<App>) {
     let l: List = std::fs::read_to_string(util::state_file("notifs.json")).ok()
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    let mut n = Notifs { items: l.items.into_iter().take(MAX).collect(), pending: VecDeque::new() };
+    let mut n = Notifs { items: l.items.into_iter().take(MAX).collect(), pending: VecDeque::new(), seq: 0 };
     n.publish(&app);
     loop {
         if let Err(e) = listen(&app, &mut n).await {
@@ -178,4 +185,37 @@ async fn listen(app: &App, n: &mut Notifs) -> zbus::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(serial: u32) -> (String, u32) {
+        (":1.42".to_string(), serial)
+    }
+
+    /// Two notifications in the same millisecond (a chat or mail client's burst): each daemon reply must give its id
+    /// to its own row, so a later update (replaces_id) of the first one overwrites it instead of adding a row.
+    #[test]
+    fn burst_keeps_each_id() {
+        let hints = HashMap::new();
+        for _ in 0..1000 {
+            let mut n = Notifs { items: VecDeque::new(), pending: VecDeque::new(), seq: 0 };
+            n.notify("chat", 0, "Ana", "one", &hints, key(10));
+            n.notify("chat", 0, "Bea", "two", &hints, key(11));
+            if n.items[0].ts != n.items[1].ts {
+                continue; // a millisecond boundary fell between them; try again
+            }
+            assert!(n.reply(key(10), 7));
+            assert!(n.reply(key(11), 8));
+            let id = |t: &str| n.items.iter().find(|x| x.title == t).and_then(|x| x.nid);
+            assert_eq!((id("Ana"), id("Bea")), (Some(7), Some(8)));
+            n.notify("chat", 7, "Ana", "one, edited", &hints, key(12));
+            assert_eq!(n.items.len(), 2);
+            assert_eq!(n.items[0].text, "one, edited");
+            return;
+        }
+        panic!("never got two notifications in the same millisecond");
+    }
 }
